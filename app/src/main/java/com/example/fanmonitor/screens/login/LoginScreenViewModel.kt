@@ -1,48 +1,42 @@
 package com.example.fanmonitor.screens.login
 
-import android.util.Log
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.fanmonitor.model.MUser
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 class LoginScreenViewModel: ViewModel() {
     //val loadingState = MutableStateFlow(LoadingState.IDLE)
     private val auth: FirebaseAuth = Firebase.auth
+    var error by mutableStateOf<String?>(null)
+        private set
+
+    private fun showError(exception: Exception?) {
+        error = if (exception is FirebaseNetworkException) "Usluga nije dostupna. Provjerite mrežu i emulatore." else "Prijava ili registracija nije uspjela. Provjerite podatke i pokušajte ponovno."
+    }
 
     private val _loading= MutableLiveData(false)
     val loading: LiveData<Boolean> = _loading
 
-    private fun createUser(displayName: String?) {
-        val userId = auth.currentUser?.uid
-        val user = MUser(userId =  userId.toString(),
-            displayName = displayName.toString(),
-            avatarUrl = "",
-            quote = "Life is great",
-            profession = "Android Developer",
-            id = null).toMap()
-        FirebaseFirestore.getInstance().collection("users")
-            .add(user)
-    }
-
     fun createUserWithEmailAndPassword(email: String, password: String, home: () -> Unit){
         if(_loading.value == false){
+            error = null
             _loading.value = true
             auth.createUserWithEmailAndPassword(email, password)
                 .addOnCompleteListener { task ->
                     if (task.isSuccessful) {
-                        val displayName = task.result.user?.email?.split('@')?.get(0)
-                        createUser(displayName)
                         home()
                     } else {
-                        Log.d("FB", "signInWithEmailAndPassword: ${task.result.toString()}")
+                        showError(task.exception)
                     }
                     _loading.value = false
                 }
@@ -50,20 +44,20 @@ class LoginScreenViewModel: ViewModel() {
     }
 
     fun signInWithEmailAndPassword(email: String, password: String, home: () -> Unit) = viewModelScope.launch{
+        error = null
         try {
             auth.signInWithEmailAndPassword(email, password)
                 .addOnCompleteListener { task ->
                     if (task.isSuccessful) {
-                        Log.d("FB", "signInWithEmailAndPassword: ${task.result.toString()}")
                         _loading.value = false
                         home()
                     } else {
-                        //TODO: handle error
+                        showError(task.exception)
                     }
                 }
         }
         catch (ex: Exception){
-            Log.d("FB", "signInWithEmailAndPassword: ${ex.message}")
+            showError(ex)
         }
     }
 

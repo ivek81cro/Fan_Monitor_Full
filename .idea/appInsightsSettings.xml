@@ -8,8 +8,8 @@
             <InsightsFilterSettings>
               <option name="connection">
                 <ConnectionSetting>
-                  <option name="appId" value="com.example.fanmonitor" />
-                  <option name="mobileSdkAppId" value="1:1030786273300:android:bda4193bb354091e1ad701" />
+                  <option name="appId" value="com.example.fanmonitor.pilot" />
+                  <option name="mobileSdkAppId" value="1:1030786273300:android:fafaad6d95b584671ad701" />
                   <option name="projectId" value="fan-monitor-d0c5b" />
                   <option name="projectNumber" value="1030786273300" />
                 </ConnectionSetting>

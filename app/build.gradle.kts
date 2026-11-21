@@ -18,6 +18,18 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    flavorDimensions += "environment"
+    productFlavors {
+        create("local") {
+            dimension = "environment"
+            applicationIdSuffix = ".local"
+        }
+        create("pilot") {
+            dimension = "environment"
+            applicationIdSuffix = ".pilot"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -25,6 +37,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {
@@ -34,6 +47,14 @@ android {
     buildFeatures {
         compose = true
         resValues = true
+    }
+}
+
+androidComponents {
+    beforeVariants { variant ->
+        if (variant.buildType == "release" && variant.productFlavors.contains("environment" to "local")) {
+            variant.enable = false
+        }
     }
 }
 

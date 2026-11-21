@@ -32,6 +32,7 @@ secrets.properties
 
 # Firebase configuration (keep local)
 **/google-services.json
+!app/src/local/google-services.json
 **/GoogleService-Info.plist
 
 # Local project notes

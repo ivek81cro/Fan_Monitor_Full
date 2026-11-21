@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -23,13 +24,15 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,21 +46,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.example.fanmonitor.R
 import com.example.fanmonitor.navigation.FanMonitorScreens
+import com.example.fanmonitor.model.Sensor
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.database.DataSnapshot
-import com.google.firebase.database.DatabaseError
-import com.google.firebase.database.FirebaseDatabase
-import com.google.firebase.database.ValueEventListener
-
-private const val DATABASE_URL = "https://fan-monitor-d0c5b-default-rtdb.europe-west1.firebasedatabase.app/"
-
-private data class VoltageReading(val voltage: Double?, val timestamp: Long?, val utcTime: String?)
 
 @Composable
 fun FanMonitorHomeScreen(navController: NavController) {
@@ -65,77 +60,92 @@ fun FanMonitorHomeScreen(navController: NavController) {
         topBar = { FanMonitorTopAppBar(title = "Sensor Monitor", navController = navController) },
         floatingActionButton = { FABContent {} }
     ) { padding ->
-        Surface(modifier = Modifier.fillMaxSize().padding(padding)) {
-            HomeContent()
-        }
+        Surface(modifier = Modifier.fillMaxSize().padding(padding)) { HomeContent(navController) }
     }
 }
 
 @Composable
-fun HomeContent() {
-    var devices by remember { mutableStateOf<List<String>?>(null) }
-    var readings by remember { mutableStateOf<Map<String, VoltageReading>?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    DisposableEffect(Unit) {
-        val database = FirebaseDatabase.getInstance(DATABASE_URL)
-        val devicesRef = database.getReference("devices")
-        val readingsRef = database.getReference("voltageReadings")
-        val devicesListener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                devices = snapshot.children.mapNotNull { it.key }.sorted()
-            }
-            override fun onCancelled(databaseError: DatabaseError) {
-                error = databaseError.message
-            }
-        }
-        val readingsListener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val latest = mutableMapOf<String, VoltageReading>()
-                for (item in snapshot.children) {
-                    val device = item.child("device").getValue(String::class.java) ?: continue
-                    val voltage = (item.child("voltage").value as? Number)?.toDouble()
-                    val timestamp = (item.child("timestamp").value as? Number)?.toLong()
-                    val reading = VoltageReading(voltage, timestamp, item.child("utc_time").getValue(String::class.java))
-                    val previous = latest[device]
-                    if (previous == null || (timestamp ?: Long.MIN_VALUE) > (previous.timestamp ?: Long.MIN_VALUE)) {
-                        latest[device] = reading
-                    }
-                }
-                readings = latest
-            }
-            override fun onCancelled(databaseError: DatabaseError) {
-                error = databaseError.message
-            }
-        }
-        devicesRef.addValueEventListener(devicesListener)
-        readingsRef.addValueEventListener(readingsListener)
-        onDispose {
-            devicesRef.removeEventListener(devicesListener)
-            readingsRef.removeEventListener(readingsListener)
-        }
-    }
-
-    Column(modifier = Modifier.fillMaxSize().padding(8.dp)) {
-        TitleSection(label = "Sensor list")
-        when {
-            error != null -> Text("Unable to load sensors: $error", modifier = Modifier.padding(16.dp))
-            devices == null || readings == null -> CircularProgressIndicator(modifier = Modifier.padding(16.dp))
-            devices!!.isEmpty() -> Text("No sensors found.", modifier = Modifier.padding(16.dp))
-            else -> LazyColumn {
-                items(devices!!, key = { it }) { device ->
-                    val reading = readings!![device]
-                    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(device, style = MaterialTheme.typography.titleMedium)
-                            Text(reading?.voltage?.let { "Voltage: $it V" } ?: "No voltage reading")
-                            reading?.utcTime?.let { Text("Time (UTC): $it") }
-                        }
-                    }
+fun HomeContent(navController: NavController) {
+    val viewModel: HomeViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val state by viewModel.state.collectAsState()
+    val devices = state.devices
+    val error = state.error
+    LazyColumn(modifier = Modifier.fillMaxSize().padding(8.dp)) {
+        item { TitleSection(label = "Senzori") }
+        if (error != null) item { Text("Učitavanje uređaja nije uspjelo: $error") }
+        else if (devices == null) item { CircularProgressIndicator() }
+        else if (devices.isEmpty()) item { Text("Nema uređaja.") }
+        devices?.let { list -> items(list, key = { it.id }) { device ->
+            if (device.sensors.isEmpty()) {
+                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Text("Nema registriranih senzora.", modifier = Modifier.padding(16.dp))
                 }
             }
-        }
+            device.sensors.forEach { sensor -> SensorContent(device.id, sensor, state.readings[SensorKey(device.id, sensor.id)], viewModel) {
+                navController.navigate("${FanMonitorScreens.DetailsScreen.name}/${android.net.Uri.encode(device.id)}/${android.net.Uri.encode(sensor.id)}")
+            } }
+        } }
     }
+}
+
+@Composable
+private fun SensorContent(deviceId: String, sensor: Sensor, readingState: ReadingState?, viewModel: HomeViewModel, onOpen: () -> Unit) {
+    var editing by remember(deviceId, sensor.id) { mutableStateOf(false) }
+    var name by remember(deviceId, sensor.id) { mutableStateOf(sensor.name) }
+    var saving by remember(deviceId, sensor.id) { mutableStateOf(false) }
+    var saveError by remember(deviceId, sensor.id) { mutableStateOf<String?>(null) }
+    val readingText = when {
+        readingState?.error != null -> "Pogreška čitanja: ${readingState.error}"
+        readingState == null || readingState.loading -> "Učitavanje…"
+        readingState.reading == null -> "Nema valjanog očitanja."
+        else -> formatReading(readingState.reading, sensor.unit)
+    }
+    SensorCard(name = sensor.name, reading = readingText, onClick = onOpen, onRename = {
+        name = sensor.name
+        saveError = null
+        editing = true
+    })
+    if (editing) {
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("Naziv senzora") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Naziv") },
+                        singleLine = true,
+                        enabled = !saving
+                    )
+                    if (name.trim().length > 100) Text("Naziv može imati najviše 100 znakova.")
+                    if (saving) Text("Čeka se potvrda spremanja…")
+                    saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !saving && name.trim().isNotEmpty() && name.trim().length <= 100, onClick = {
+                    saving = true
+                    saveError = null
+                    viewModel.renameSensor(SensorKey(deviceId, sensor.id), name.trim()) { result ->
+                        saving = false
+                        result.onSuccess { editing = false }
+                            .onFailure { saveError = "Spremanje nije uspjelo. Provjerite vezu i dopuštenja." }
+                    }
+                }) { Text("Spremi") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editing = false }) { Text(if (saving) "Zatvori" else "Odustani") }
+            }
+        )
+    }
+}
+
+private fun formatReading(reading: com.example.fanmonitor.model.Reading, unit: String): String {
+    val locale = java.util.Locale.getDefault()
+    val time = java.text.SimpleDateFormat("dd.MM.yyyy. HH:mm:ss", locale).format(java.util.Date(reading.timestamp))
+    val value = String.format(locale, "%.2f", reading.value)
+    return "$value $unit · $time"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -162,7 +172,7 @@ fun FanMonitorTopAppBar(
                 Text(
                     text = title,
                     color = Color.Black.copy(alpha = 0.7f),
-                    style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 25.sp)
                 )
                 Spacer(modifier = Modifier.width(150.dp))
             }
@@ -172,7 +182,9 @@ fun FanMonitorTopAppBar(
             IconButton(
                 onClick = {
                     FirebaseAuth.getInstance().signOut().run {
-                        navController.navigate(FanMonitorScreens.LoginScreen.name)
+                        navController.navigate(FanMonitorScreens.LoginScreen.name) {
+                            popUpTo(FanMonitorScreens.HomeScreen.name) { inclusive = true }
+                        }
                     }
                 }
             ) {
@@ -227,8 +239,3 @@ fun FABContent(onTap: () -> Unit) {
     }
 }
 
-@Preview
-@Composable
-fun TitleSectionPreview() {
-    TitleSection(label = "Default Label")
-}

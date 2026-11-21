@@ -37,11 +37,13 @@ fun FanMonitorSplashScreen(navController: NavController) {
                 easing = {OvershootInterpolator(8f ).getInterpolation(it)}))
         delay(2000L)
         //Check if user is logged in
-        if (FirebaseAuth.getInstance().currentUser?.email.isNullOrEmpty()){
-            navController.navigate(FanMonitorScreens.LoginScreen.name)
+        val destination = if (FirebaseAuth.getInstance().currentUser?.email.isNullOrEmpty()) {
+            FanMonitorScreens.LoginScreen.name
+        } else {
+            FanMonitorScreens.HomeScreen.name
         }
-        else{
-            navController.navigate(FanMonitorScreens.HomeScreen.name)
+        navController.navigate(destination) {
+            popUpTo(FanMonitorScreens.SplashScreen.name) { inclusive = true }
         }
     }
 

@@ -26,8 +26,8 @@ fun FanMonitorNavigation() {
             FanMonitorLoginScreen(navController = navController)
         }
 
-        composable(FanMonitorScreens.DetailsScreen.name){
-            FanMonitorDetailsScreen(navController = navController)
+        composable("${FanMonitorScreens.DetailsScreen.name}/{deviceId}/{sensorId}"){ entry ->
+            FanMonitorDetailsScreen(navController, entry.arguments?.getString("deviceId").orEmpty(), entry.arguments?.getString("sensorId").orEmpty())
         }
 
     }

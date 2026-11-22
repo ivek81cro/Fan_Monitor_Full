@@ -1,5 +1,6 @@
 package com.example.fanmonitor.screens.home
 
+import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
@@ -16,7 +17,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -24,11 +28,9 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -51,7 +53,6 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.example.fanmonitor.R
 import com.example.fanmonitor.navigation.FanMonitorScreens
-import com.example.fanmonitor.model.Sensor
 import com.google.firebase.auth.FirebaseAuth
 
 @Composable
@@ -71,81 +72,71 @@ fun HomeContent(navController: NavController) {
     val devices = state.devices
     val error = state.error
     LazyColumn(modifier = Modifier.fillMaxSize().padding(8.dp)) {
-        item { TitleSection(label = "Senzori") }
-        if (error != null) item { Text("Učitavanje uređaja nije uspjelo: $error") }
-        else if (devices == null) item { CircularProgressIndicator() }
-        else if (devices.isEmpty()) item { Text("Nema uređaja.") }
-        devices?.let { list -> items(list, key = { it.id }) { device ->
-            if (device.sensors.isEmpty()) {
-                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Text("Nema registriranih senzora.", modifier = Modifier.padding(16.dp))
-                }
-            }
-            device.sensors.forEach { sensor -> SensorContent(device.id, sensor, state.readings[SensorKey(device.id, sensor.id)], viewModel) {
-                navController.navigate("${FanMonitorScreens.DetailsScreen.name}/${android.net.Uri.encode(device.id)}/${android.net.Uri.encode(sensor.id)}")
-            } }
-        } }
-    }
-}
-
-@Composable
-private fun SensorContent(deviceId: String, sensor: Sensor, readingState: ReadingState?, viewModel: HomeViewModel, onOpen: () -> Unit) {
-    var editing by remember(deviceId, sensor.id) { mutableStateOf(false) }
-    var name by remember(deviceId, sensor.id) { mutableStateOf(sensor.name) }
-    var saving by remember(deviceId, sensor.id) { mutableStateOf(false) }
-    var saveError by remember(deviceId, sensor.id) { mutableStateOf<String?>(null) }
-    val readingText = when {
-        readingState?.error != null -> "Pogreška čitanja: ${readingState.error}"
-        readingState == null || readingState.loading -> "Učitavanje…"
-        readingState.reading == null -> "Nema valjanog očitanja."
-        else -> formatReading(readingState.reading, sensor.unit)
-    }
-    SensorCard(name = sensor.name, reading = readingText, onClick = onOpen, onRename = {
-        name = sensor.name
-        saveError = null
-        editing = true
-    })
-    if (editing) {
-        AlertDialog(
-            onDismissRequest = { editing = false },
-            title = { Text("Naziv senzora") },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text("Naziv") },
-                        singleLine = true,
-                        enabled = !saving
-                    )
-                    if (name.trim().length > 100) Text("Naziv može imati najviše 100 znakova.")
-                    if (saving) Text("Čeka se potvrda spremanja…")
-                    saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = !saving && name.trim().isNotEmpty() && name.trim().length <= 100, onClick = {
-                    saving = true
-                    saveError = null
-                    viewModel.renameSensor(SensorKey(deviceId, sensor.id), name.trim()) { result ->
-                        saving = false
-                        result.onSuccess { editing = false }
-                            .onFailure { saveError = "Spremanje nije uspjelo. Provjerite vezu i dopuštenja." }
+        item { TitleSection(label = "Uređaji") }
+        when {
+            error != null -> item { Text("Učitavanje uređaja nije uspjelo: $error") }
+            devices == null -> item { CircularProgressIndicator() }
+            devices.isEmpty() -> item { Text("Nema uređaja.") }
+            else -> items(devices, key = { it.id }) { device ->
+                var editing by remember(device.id) { mutableStateOf(false) }
+                var name by remember(device.id) { mutableStateOf(device.name) }
+                var saving by remember(device.id) { mutableStateOf(false) }
+                var saveError by remember(device.id) { mutableStateOf<String?>(null) }
+                Card(
+                    onClick = {
+                        navController.navigate("${FanMonitorScreens.DeviceScreen.name}/${Uri.encode(device.id)}")
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(device.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                            IconButton(onClick = {
+                                name = device.name
+                                saveError = null
+                                editing = true
+                            }) {
+                                Icon(Icons.Filled.Edit, contentDescription = "Preimenuj uređaj", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        if (device.name != device.id) {
+                            Text(device.id, style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
-                }) { Text("Spremi") }
-            },
-            dismissButton = {
-                TextButton(onClick = { editing = false }) { Text(if (saving) "Zatvori" else "Odustani") }
+                }
+                if (editing) {
+                    AlertDialog(
+                        onDismissRequest = { editing = false },
+                        title = { Text("Naziv uređaja") },
+                        text = {
+                            Column {
+                                OutlinedTextField(value = name, onValueChange = { name = it },
+                                    label = { Text("Naziv") }, singleLine = true, enabled = !saving)
+                                if (name.trim().length > 100) Text("Naziv može imati najviše 100 znakova.")
+                                if (saving) Text("Čeka se potvrda spremanja…")
+                                saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(enabled = !saving && name.trim().isNotEmpty() && name.trim().length <= 100,
+                                onClick = {
+                                    saving = true
+                                    saveError = null
+                                    viewModel.renameDevice(device.id, name.trim()) { result ->
+                                        saving = false
+                                        result.onSuccess { editing = false }
+                                            .onFailure { saveError = "Spremanje nije uspjelo. Provjerite vezu i dopuštenja." }
+                                    }
+                                }) { Text("Spremi") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { editing = false }) { Text(if (saving) "Zatvori" else "Odustani") }
+                        }
+                    )
+                }
             }
-        )
+        }
     }
-}
-
-private fun formatReading(reading: com.example.fanmonitor.model.Reading, unit: String): String {
-    val locale = java.util.Locale.getDefault()
-    val time = java.text.SimpleDateFormat("dd.MM.yyyy. HH:mm:ss", locale).format(java.util.Date(reading.timestamp))
-    val value = String.format(locale, "%.2f", reading.value)
-    return "$value $unit · $time"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

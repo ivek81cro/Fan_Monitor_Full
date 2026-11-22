@@ -17,6 +17,7 @@ interface SensorRepository {
     fun observeSensor(deviceId: String, sensorId: String, onResult: (Result<Sensor>) -> Unit): () -> Unit
     fun observeHistory(deviceId: String, sensorId: String, start: Long, end: Long, onResult: (Result<List<Reading>>) -> Unit): () -> Unit
     fun renameSensor(deviceId: String, sensorId: String, name: String, onResult: (Result<Unit>) -> Unit)
+    fun renameDevice(deviceId: String, name: String, onResult: (Result<Unit>) -> Unit)
 }
 
 class FirebaseSensorRepository(private val database: FirebaseDatabase) : SensorRepository {
@@ -29,7 +30,9 @@ class FirebaseSensorRepository(private val database: FirebaseDatabase) : SensorR
                     Sensor(sensorId, sensor.child("name").value as? String ?: sensorId,
                         sensor.child("unit").value as? String ?: "")
                 }.sortedBy { it.id }
-                Device(id, sensors)
+                val name = (device.child("displayName").value as? String)?.takeIf { it.isNotBlank() }
+                    ?: (device.child("name").value as? String)?.takeIf { it.isNotBlank() } ?: id
+                Device(id, sensors, name)
             }.sortedBy { it.id }
         }
 
@@ -48,7 +51,7 @@ class FirebaseSensorRepository(private val database: FirebaseDatabase) : SensorR
 
     override fun observeHistory(deviceId: String, sensorId: String, start: Long, end: Long, onResult: (Result<List<Reading>>) -> Unit): () -> Unit =
         observe(database.getReference("readings").child(deviceId).child(sensorId).orderByChild("timestamp")
-            .startAt(start.toDouble()).endAt(end.toDouble()).limitToLast(500), onResult) { snapshot ->
+            .startAt(start.toDouble()).endAt(end.toDouble()), onResult) { snapshot ->
             snapshot.children.mapNotNull { item ->
                 parseReading(item.key ?: return@mapNotNull null, item.child("timestamp").value, item.child("value").value)
             }
@@ -56,6 +59,14 @@ class FirebaseSensorRepository(private val database: FirebaseDatabase) : SensorR
 
     override fun renameSensor(deviceId: String, sensorId: String, name: String, onResult: (Result<Unit>) -> Unit) {
         database.getReference("devices").child(deviceId).child("sensors").child(sensorId).child("name")
+            .setValue(name).addOnCompleteListener { task ->
+                if (task.isSuccessful) onResult(Result.success(Unit))
+                else onResult(Result.failure(task.exception ?: IllegalStateException("Spremanje nije uspjelo")))
+            }
+    }
+
+    override fun renameDevice(deviceId: String, name: String, onResult: (Result<Unit>) -> Unit) {
+        database.getReference("devices").child(deviceId).child("displayName")
             .setValue(name).addOnCompleteListener { task ->
                 if (task.isSuccessful) onResult(Result.success(Unit))
                 else onResult(Result.failure(task.exception ?: IllegalStateException("Spremanje nije uspjelo")))

@@ -36,19 +36,35 @@ private class FakeSensorRepository : SensorRepository {
         return { cancelledHistory++ }
     }
     override fun renameSensor(deviceId: String, sensorId: String, name: String, onResult: (Result<Unit>) -> Unit) = onResult(Result.success(Unit))
+    override fun renameDevice(deviceId: String, name: String, onResult: (Result<Unit>) -> Unit) = onResult(Result.success(Unit))
 }
 
 class SensorViewModelTest {
-    @Test fun homeRemovesReadingWhenSensorDisappears() {
+    @Test fun deviceSelectionScopesReadingsAndReturningHomeCancelsThem() {
         val repo = FakeSensorRepository()
         val model = HomeViewModel(repo)
         val key = SensorKey("device", "temperature")
-        repo.devicesCallback(Result.success(listOf(Device("device", listOf(Sensor("temperature", "Temperatura", "C"))))))
+        val sensor = Sensor("temperature", "Temperatura", "C")
+        val devices = listOf(Device("device", listOf(sensor)), Device("other", listOf(sensor)), Device("empty", emptyList()))
+        repo.devicesCallback(Result.success(devices))
+        assertEquals(devices, model.state.value.devices)
+        assertTrue(repo.readingCallbacks.isEmpty())
+        model.showDevice("empty")
+        assertTrue(repo.readingCallbacks.isEmpty())
+        model.showDevice("device")
+        assertEquals(setOf(key), repo.readingCallbacks.keys)
         repo.readingCallbacks.getValue(key)(Result.success(Reading("one", 1000, 22.0)))
         assertEquals(22.0, model.state.value.readings.getValue(key).reading!!.value, 0.0)
-        repo.devicesCallback(Result.success(emptyList()))
+        val lateReading = repo.readingCallbacks.getValue(key)
+        repo.devicesCallback(Result.success(listOf(Device("device", emptyList()), devices[1])))
+        lateReading(Result.success(Reading("two", 2000, 24.0)))
         assertTrue(model.state.value.readings.isEmpty())
         assertEquals(1, repo.cancelledReadings)
+        model.showDevice("other")
+        assertEquals(setOf(SensorKey("other", "temperature")), repo.readingCallbacks.keys)
+        model.showDevice(null)
+        assertTrue(repo.readingCallbacks.isEmpty())
+        assertTrue(model.state.value.readings.isEmpty())
     }
 
     @Test fun changingRangeCancelsPreviousQueryAndUpdatesState() {
@@ -65,5 +81,25 @@ class SensorViewModelTest {
         assertNull(model.state.value.readings)
         repo.historyCallback(Result.failure(IllegalStateException("zabrana")))
         assertEquals("zabrana", model.state.value.historyError)
+    }
+
+    @Test fun chartAndQueryUseTheFullWindowAtTheTimeOfEachSelection() {
+        val repo = FakeSensorRepository()
+        var now = 10_000_000_000L
+        val model = DetailsViewModel(repo) { now }
+        model.open("device", "temperature")
+        val hoursByRange = mapOf(HistoryRange.HOUR to 1, HistoryRange.DAY to 24,
+            HistoryRange.WEEK to 168, HistoryRange.MONTH to 720)
+        for ((range, hours) in hoursByRange) {
+            val previousCallback = repo.historyCallback
+            now += 60_000
+            model.selectRange(range)
+            assertEquals(now - hours * 3_600_000L, repo.historyStart)
+            assertEquals(now, repo.historyEnd)
+            assertEquals(repo.historyStart, model.state.value.rangeStart)
+            assertEquals(repo.historyEnd, model.state.value.rangeEnd)
+            previousCallback(Result.success(emptyList()))
+            assertNull(model.state.value.readings)
+        }
     }
 }

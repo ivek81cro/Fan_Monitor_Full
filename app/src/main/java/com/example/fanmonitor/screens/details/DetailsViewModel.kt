@@ -16,7 +16,9 @@ enum class HistoryRange(val label: String, val duration: Long) {
 }
 
 data class DetailsUiState(val sensor: Sensor? = null, val range: HistoryRange = HistoryRange.DAY,
-    val readings: List<Reading>? = null, val sensorError: String? = null, val historyError: String? = null)
+    val rangeEnd: Long = 0L, val readings: List<Reading>? = null, val sensorError: String? = null, val historyError: String? = null) {
+    val rangeStart: Long get() = rangeEnd - range.duration
+}
 
 class DetailsViewModel(private val repository: SensorRepository, private val clock: () -> Long = System::currentTimeMillis) : ViewModel() {
     constructor() : this(FirebaseSensorRepository(FirebaseDatabase.getInstance()))
@@ -26,11 +28,11 @@ class DetailsViewModel(private val repository: SensorRepository, private val clo
     private var sensorId: String? = null
     private var sensorSubscription: (() -> Unit)? = null
     private var historySubscription: (() -> Unit)? = null
+    private var historyRequest = 0L
 
     fun open(deviceId: String, sensorId: String) {
         if (this.deviceId == deviceId && this.sensorId == sensorId) return
         sensorSubscription?.invoke()
-        historySubscription?.invoke()
         this.deviceId = deviceId
         this.sensorId = sensorId
         _state.value = DetailsUiState(sensor = Sensor(sensorId, sensorId, ""))
@@ -44,10 +46,12 @@ class DetailsViewModel(private val repository: SensorRepository, private val clo
     fun selectRange(range: HistoryRange) {
         val device = deviceId ?: return
         val sensor = sensorId ?: return
+        val request = ++historyRequest
         historySubscription?.invoke()
-        _state.update { it.copy(range = range, readings = null, historyError = null) }
-        val now = clock()
-        historySubscription = repository.observeHistory(device, sensor, now - range.duration, now) { result ->
+        val selection = _state.value.copy(range = range, rangeEnd = clock(), readings = null, historyError = null)
+        _state.value = selection
+        historySubscription = repository.observeHistory(device, sensor, selection.rangeStart, selection.rangeEnd) { result ->
+            if (request != historyRequest) return@observeHistory
             result.onSuccess { readings -> _state.update { it.copy(readings = readings, historyError = null) } }
                 .onFailure { failure -> _state.update { it.copy(historyError = failure.localizedMessage ?: "Nepoznata pogreška") } }
         }

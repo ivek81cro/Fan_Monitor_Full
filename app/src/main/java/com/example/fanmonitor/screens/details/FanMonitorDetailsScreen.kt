@@ -56,9 +56,11 @@ fun FanMonitorDetailsScreen(navController: NavController, deviceId: String, sens
                 readings == null -> CircularProgressIndicator()
                 readings.isEmpty() -> Text("Nema mjerenja u odabranom razdoblju.")
                 else -> {
-                    ReadingChart(readings, unit)
+                    key(deviceId, sensorId, range, state.rangeEnd) {
+                        ReadingChart(readings, unit, state.rangeStart, state.rangeEnd)
+                    }
                     Spacer(Modifier.height(16.dp))
-                    Text("Prikazano ${readings.size} mjerenja (najviše 500 najnovijih).", style = MaterialTheme.typography.bodySmall)
+                    Text("Broj mjerenja u razdoblju: ${readings.size}", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -66,22 +68,20 @@ fun FanMonitorDetailsScreen(navController: NavController, deviceId: String, sens
 }
 
 @Composable
-private fun ReadingChart(readings: List<Reading>, unit: String) {
+private fun ReadingChart(readings: List<Reading>, unit: String, first: Long, last: Long) {
     val locale = Locale.getDefault()
-    val min = readings.minOf { it.value }
-    val max = readings.maxOf { it.value }
-    val first = readings.first().timestamp
-    val last = readings.last().timestamp
-    val date = SimpleDateFormat("dd.MM. HH:mm", locale)
-    val fullDate = SimpleDateFormat("dd.MM.yyyy. HH:mm:ss", locale)
+    val min = remember(readings) { readings.minOf { it.value } }
+    val max = remember(readings) { readings.maxOf { it.value } }
+    val date = remember(locale) { SimpleDateFormat("dd.MM. HH:mm", locale) }
+    val fullDate = remember(locale) { SimpleDateFormat("dd.MM.yyyy. HH:mm:ss", locale) }
     val lineColor = MaterialTheme.colorScheme.primary
     var zoom by remember { mutableFloatStateOf(1f) }
     var start by remember { mutableFloatStateOf(0f) }
     var selectedId by remember { mutableStateOf<String?>(null) }
-    val selected = readings.firstOrNull { it.id == selectedId }
+    val selected = remember(readings, selectedId) { selectedId?.let { id -> readings.firstOrNull { it.id == id } } }
     val visibleWidth = 1f / zoom
     fun normalizedTime(reading: Reading): Float =
-        if (last == first) 0.5f else ((reading.timestamp - first).toDouble() / (last - first)).toFloat()
+        ((reading.timestamp - first).toDouble() / (last - first)).toFloat()
     fun position(reading: Reading, width: Float, height: Float): Offset {
         val x = (normalizedTime(reading) - start) / visibleWidth * width
         val y = if (max == min) height / 2 else height - ((reading.value - min) / (max - min)).toFloat() * height
@@ -91,7 +91,7 @@ private fun ReadingChart(readings: List<Reading>, unit: String) {
     Canvas(Modifier.fillMaxWidth().height(220.dp).padding(vertical = 8.dp)
         .pointerInput(readings, zoom, start) {
             detectTapGestures { tap ->
-                val closest = readings.filter { normalizedTime(it) in start..(start + visibleWidth) }
+                val closest = readings.asSequence().filter { normalizedTime(it) in start..(start + visibleWidth) }
                     .minByOrNull { (position(it, size.width.toFloat(), size.height.toFloat()) - tap).getDistance() }
                 selectedId = closest?.takeIf {
                     (position(it, size.width.toFloat(), size.height.toFloat()) - tap).getDistance() <= 32.dp.toPx()
@@ -100,15 +100,13 @@ private fun ReadingChart(readings: List<Reading>, unit: String) {
         }
         .pointerInput(readings) {
             detectTransformGestures { centroid, pan, gestureZoom, _ ->
-                if (last != first) {
-                    val anchor = (centroid.x / size.width).coerceIn(0f, 1f)
-                    val oldWidth = 1f / zoom
-                    val newZoom = (zoom * gestureZoom).coerceIn(1f, 20f)
-                    val newWidth = 1f / newZoom
-                    start = (start + anchor * (oldWidth - newWidth) - pan.x / size.width * newWidth)
-                        .coerceIn(0f, 1f - newWidth)
-                    zoom = newZoom
-                }
+                val anchor = (centroid.x / size.width).coerceIn(0f, 1f)
+                val oldWidth = 1f / zoom
+                val newZoom = (zoom * gestureZoom).coerceIn(1f, 20f)
+                val newWidth = 1f / newZoom
+                start = (start + anchor * (oldWidth - newWidth) - pan.x / size.width * newWidth)
+                    .coerceIn(0f, 1f - newWidth)
+                zoom = newZoom
             }
         }) {
         drawLine(Color.LightGray, Offset(0f, 0f), Offset(0f, size.height), 2f)
@@ -121,7 +119,7 @@ private fun ReadingChart(readings: List<Reading>, unit: String) {
             }
             drawPath(path, lineColor, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()))
             if (readings.size <= 100 || zoom > 1f) {
-                readings.filter { normalizedTime(it) in start..(start + visibleWidth) }.forEach {
+                readings.asSequence().filter { normalizedTime(it) in start..(start + visibleWidth) }.forEach {
                     drawCircle(lineColor, radius = 3.dp.toPx(), center = position(it, size.width, size.height))
                 }
             }
@@ -137,7 +135,7 @@ private fun ReadingChart(readings: List<Reading>, unit: String) {
     val visibleLast = first + ((last - first).toDouble() * (start + visibleWidth)).toLong()
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(date.format(Date(visibleFirst)), style = MaterialTheme.typography.labelSmall)
-        if (first != last) Text(date.format(Date(visibleLast)), style = MaterialTheme.typography.labelSmall)
+        Text(date.format(Date(visibleLast)), style = MaterialTheme.typography.labelSmall)
     }
     Spacer(Modifier.height(16.dp))
     if (selected == null) {

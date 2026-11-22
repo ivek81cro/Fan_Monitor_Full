@@ -3,6 +3,7 @@ package com.example.fanmonitor.navigation
 enum class FanMonitorScreens {
     SplashScreen,
     LoginScreen,
+    DeviceScreen,
     DetailsScreen,
     HomeScreen;
 
@@ -11,6 +12,7 @@ enum class FanMonitorScreens {
             =when(route?.substringBefore("/")){
                 SplashScreen.name -> SplashScreen
                 LoginScreen.name -> LoginScreen
+                DeviceScreen.name -> DeviceScreen
                 DetailsScreen.name -> DetailsScreen
                 HomeScreen.name -> HomeScreen
                 null -> HomeScreen

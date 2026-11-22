@@ -19,20 +19,31 @@ class HomeViewModel(private val repository: SensorRepository) : ViewModel() {
     private val _state = MutableStateFlow(HomeUiState())
     val state = _state.asStateFlow()
     private val readingSubscriptions = mutableMapOf<SensorKey, () -> Unit>()
+    private var openDeviceId: String? = null
     private val devicesSubscription = repository.observeDevices { result ->
         result.onSuccess { devices ->
             _state.update { it.copy(devices = devices, error = null) }
             updateSubscriptions(devices)
-        }.onFailure { failure -> _state.update { it.copy(error = failure.localizedMessage ?: "Nepoznata pogreška") } }
+        }.onFailure { failure ->
+            _state.update { HomeUiState(error = failure.localizedMessage ?: "Nepoznata pogreška") }
+            updateSubscriptions(emptyList())
+        }
+    }
+
+    fun showDevice(deviceId: String?) {
+        openDeviceId = deviceId
+        updateSubscriptions(_state.value.devices.orEmpty())
     }
 
     private fun updateSubscriptions(devices: List<Device>) {
-        val keys = devices.flatMap { device -> device.sensors.map { SensorKey(device.id, it.id) } }.toSet()
+        val device = devices.find { it.id == openDeviceId }
+        val keys = device?.sensors?.map { SensorKey(device.id, it.id) }?.toSet().orEmpty()
         (readingSubscriptions.keys - keys).forEach { key -> readingSubscriptions.remove(key)?.invoke() }
         _state.update { it.copy(readings = it.readings.filterKeys { key -> key in keys }) }
         keys.filter { it !in readingSubscriptions }.forEach { key ->
             _state.update { it.copy(readings = it.readings + (key to ReadingState())) }
             readingSubscriptions[key] = repository.observeLatestReading(key.deviceId, key.sensorId) { result ->
+                if (key !in _state.value.readings) return@observeLatestReading
                 val readingState = result.fold(
                     onSuccess = { ReadingState(loading = false, reading = it) },
                     onFailure = { ReadingState(loading = false, error = it.localizedMessage ?: "Nepoznata pogreška") }
@@ -44,6 +55,9 @@ class HomeViewModel(private val repository: SensorRepository) : ViewModel() {
 
     fun renameSensor(key: SensorKey, name: String, onResult: (Result<Unit>) -> Unit) =
         repository.renameSensor(key.deviceId, key.sensorId, name, onResult)
+
+    fun renameDevice(deviceId: String, name: String, onResult: (Result<Unit>) -> Unit) =
+        repository.renameDevice(deviceId, name, onResult)
 
     override fun onCleared() {
         devicesSubscription()

@@ -9,9 +9,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -35,14 +38,57 @@ fun FanMonitorDetailsScreen(navController: NavController, deviceId: String, sens
     val name = state.sensor?.name ?: sensorId
     val unit = state.sensor?.unit.orEmpty()
     val error = state.sensorError ?: state.historyError
+    var editing by remember(deviceId, sensorId) { mutableStateOf(false) }
+    var editedName by remember(deviceId, sensorId) { mutableStateOf("") }
+    var saving by remember(deviceId, sensorId) { mutableStateOf(false) }
+    var saveError by remember(deviceId, sensorId) { mutableStateOf<String?>(null) }
     Scaffold(topBar = {
         TopAppBar(title = { Text(name) }, navigationIcon = {
             IconButton(onClick = { navController.popBackStack() }) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Natrag")
             }
+        }, actions = {
+            IconButton(onClick = { editedName = name; saveError = null; editing = true }) {
+                Icon(Icons.Default.Settings, contentDescription = "Postavke senzora")
+            }
         })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    when {
+                        state.latestLoading -> CircularProgressIndicator()
+                        state.latestError != null -> Text("Očitavanje nije uspjelo: ${state.latestError}", color = MaterialTheme.colorScheme.error)
+                        state.latest == null -> Text("Nema valjanog očitanja.")
+                        else -> {
+                            val latest = state.latest!!
+                            Text("${String.format(Locale.getDefault(), "%.2f", latest.value)} $unit", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(8.dp))
+                            val time = SimpleDateFormat("dd.MM.yyyy. HH:mm:ss", Locale.getDefault()).format(Date(latest.timestamp))
+                            Text("Zadnje očitanje: $time", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("Minimum i maksimum · ${range.label}", style = MaterialTheme.typography.labelMedium)
+                    when {
+                        state.historyError != null -> Text("Podaci nisu dostupni", style = MaterialTheme.typography.bodyMedium)
+                        readings == null -> Text("Učitavanje…", style = MaterialTheme.typography.bodyMedium)
+                        readings.isEmpty() -> Text("Nema mjerenja", style = MaterialTheme.typography.bodyMedium)
+                        else -> {
+                            val minValue = readings.minOf { it.value }
+                            val maxValue = readings.maxOf { it.value }
+                            val fontSize = MaterialTheme.typography.displaySmall.fontSize * 0.5f
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                Text("Min ${String.format(Locale.getDefault(), "%.2f", minValue)} $unit", fontSize = fontSize)
+                                Text("Max ${String.format(Locale.getDefault(), "%.2f", maxValue)} $unit", fontSize = fontSize)
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+              Column(Modifier.padding(16.dp)) {
             Text("Povijest mjerenja", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -63,7 +109,34 @@ fun FanMonitorDetailsScreen(navController: NavController, deviceId: String, sens
                     Text("Broj mjerenja u razdoblju: ${readings.size}", style = MaterialTheme.typography.bodySmall)
                 }
             }
+              }
+            }
         }
+    }
+    if (editing) {
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("Postavke senzora") },
+            text = {
+                Column {
+                    OutlinedTextField(value = editedName, onValueChange = { editedName = it }, label = { Text("Naziv senzora") }, singleLine = true, enabled = !saving)
+                    if (editedName.trim().length > 100) Text("Naziv može imati najviše 100 znakova.")
+                    if (saving) Text("Čeka se potvrda spremanja…")
+                    saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !saving && editedName.trim().isNotEmpty() && editedName.trim().length <= 100, onClick = {
+                    saving = true
+                    saveError = null
+                    viewModel.renameSensor(editedName.trim()) { result ->
+                        saving = false
+                        result.onSuccess { editing = false }.onFailure { saveError = "Spremanje nije uspjelo. Provjerite vezu i dopuštenja." }
+                    }
+                }) { Text("Spremi") }
+            },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text(if (saving) "Zatvori" else "Odustani") } }
+        )
     }
 }
 
@@ -72,6 +145,9 @@ private fun ReadingChart(readings: List<Reading>, unit: String, first: Long, las
     val locale = Locale.getDefault()
     val min = remember(readings) { readings.minOf { it.value } }
     val max = remember(readings) { readings.maxOf { it.value } }
+    val margin = if (max > min) (max - min) * 0.1 else maxOf(kotlin.math.abs(max) * 0.1, 0.01)
+    val chartMin = min - margin
+    val chartMax = max + margin
     val date = remember(locale) { SimpleDateFormat("dd.MM. HH:mm", locale) }
     val fullDate = remember(locale) { SimpleDateFormat("dd.MM.yyyy. HH:mm:ss", locale) }
     val lineColor = MaterialTheme.colorScheme.primary
@@ -84,10 +160,10 @@ private fun ReadingChart(readings: List<Reading>, unit: String, first: Long, las
         ((reading.timestamp - first).toDouble() / (last - first)).toFloat()
     fun position(reading: Reading, width: Float, height: Float): Offset {
         val x = (normalizedTime(reading) - start) / visibleWidth * width
-        val y = if (max == min) height / 2 else height - ((reading.value - min) / (max - min)).toFloat() * height
+        val y = height - ((reading.value - chartMin) / (chartMax - chartMin)).toFloat() * height
         return Offset(x, y)
     }
-    Text("${String.format(locale, "%.2f", max)} $unit", style = MaterialTheme.typography.labelSmall)
+    Text("${String.format(locale, "%.2f", chartMax)} $unit", style = MaterialTheme.typography.labelSmall)
     Canvas(Modifier.fillMaxWidth().height(220.dp).padding(vertical = 8.dp)
         .pointerInput(readings, zoom, start) {
             detectTapGestures { tap ->
@@ -130,7 +206,7 @@ private fun ReadingChart(readings: List<Reading>, unit: String, first: Long, las
             }
         }
     }
-    Text("${String.format(locale, "%.2f", min)} $unit", style = MaterialTheme.typography.labelSmall)
+    Text("${String.format(locale, "%.2f", chartMin)} $unit", style = MaterialTheme.typography.labelSmall)
     val visibleFirst = first + ((last - first).toDouble() * start).toLong()
     val visibleLast = first + ((last - first).toDouble() * (start + visibleWidth)).toLong()
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

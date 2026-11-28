@@ -16,7 +16,8 @@ enum class HistoryRange(val label: String, val duration: Long) {
 }
 
 data class DetailsUiState(val sensor: Sensor? = null, val range: HistoryRange = HistoryRange.DAY,
-    val rangeEnd: Long = 0L, val readings: List<Reading>? = null, val sensorError: String? = null, val historyError: String? = null) {
+    val rangeEnd: Long = 0L, val readings: List<Reading>? = null, val sensorError: String? = null, val historyError: String? = null,
+    val latest: Reading? = null, val latestLoading: Boolean = true, val latestError: String? = null) {
     val rangeStart: Long get() = rangeEnd - range.duration
 }
 
@@ -28,11 +29,13 @@ class DetailsViewModel(private val repository: SensorRepository, private val clo
     private var sensorId: String? = null
     private var sensorSubscription: (() -> Unit)? = null
     private var historySubscription: (() -> Unit)? = null
+    private var latestSubscription: (() -> Unit)? = null
     private var historyRequest = 0L
 
     fun open(deviceId: String, sensorId: String) {
         if (this.deviceId == deviceId && this.sensorId == sensorId) return
         sensorSubscription?.invoke()
+        latestSubscription?.invoke()
         this.deviceId = deviceId
         this.sensorId = sensorId
         _state.value = DetailsUiState(sensor = Sensor(sensorId, sensorId, ""))
@@ -40,7 +43,18 @@ class DetailsViewModel(private val repository: SensorRepository, private val clo
             result.onSuccess { sensor -> _state.update { it.copy(sensor = sensor, sensorError = null) } }
                 .onFailure { failure -> _state.update { it.copy(sensorError = failure.localizedMessage ?: "Nepoznata pogreška") } }
         }
+        latestSubscription = repository.observeLatestReading(deviceId, sensorId) { result ->
+            if (this.deviceId != deviceId || this.sensorId != sensorId) return@observeLatestReading
+            result.onSuccess { reading -> _state.update { it.copy(latest = reading, latestLoading = false, latestError = null) } }
+                .onFailure { failure -> _state.update { it.copy(latest = null, latestLoading = false, latestError = failure.localizedMessage ?: "Nepoznata pogreška") } }
+        }
         selectRange(HistoryRange.DAY)
+    }
+
+    fun renameSensor(name: String, onResult: (Result<Unit>) -> Unit) {
+        val device = deviceId ?: return
+        val sensor = sensorId ?: return
+        repository.renameSensor(device, sensor, name, onResult)
     }
 
     fun selectRange(range: HistoryRange) {
@@ -57,5 +71,5 @@ class DetailsViewModel(private val repository: SensorRepository, private val clo
         }
     }
 
-    override fun onCleared() { sensorSubscription?.invoke(); historySubscription?.invoke() }
+    override fun onCleared() { sensorSubscription?.invoke(); historySubscription?.invoke(); latestSubscription?.invoke() }
 }

@@ -37,10 +37,9 @@ class FirebaseSensorRepository(private val database: FirebaseDatabase) : SensorR
         }
 
     override fun observeLatestReading(deviceId: String, sensorId: String, onResult: (Result<Reading?>) -> Unit): () -> Unit =
-        observe(database.getReference("readings").child(deviceId).child(sensorId)
-            .orderByChild("timestamp").limitToLast(1), onResult) { snapshot ->
+        observe(database.getReference("deviceReadings").child(deviceId).orderByChild("timestamp").limitToLast(1), onResult) { snapshot ->
             snapshot.children.mapNotNull { item ->
-                parseReading(item.key ?: return@mapNotNull null, item.child("timestamp").value, item.child("value").value)
+                parseReading(item.key ?: return@mapNotNull null, item.child("timestamp").value, item.child(sensorId).value)
             }.lastOrNull()
         }
 
@@ -50,10 +49,10 @@ class FirebaseSensorRepository(private val database: FirebaseDatabase) : SensorR
         }
 
     override fun observeHistory(deviceId: String, sensorId: String, start: Long, end: Long, onResult: (Result<List<Reading>>) -> Unit): () -> Unit =
-        observe(database.getReference("readings").child(deviceId).child(sensorId).orderByChild("timestamp")
+        observe(database.getReference("deviceReadings").child(deviceId).orderByChild("timestamp")
             .startAt(start.toDouble()).endAt(end.toDouble()), onResult) { snapshot ->
             snapshot.children.mapNotNull { item ->
-                parseReading(item.key ?: return@mapNotNull null, item.child("timestamp").value, item.child("value").value)
+                parseReading(item.key ?: return@mapNotNull null, item.child("timestamp").value, item.child(sensorId).value)
             }
         }
 
